@@ -1,4 +1,5 @@
-name: Build Android APK
+
+name: Build Offline Android APK
 
 on:
   workflow_dispatch:
@@ -8,14 +9,11 @@ on:
 permissions:
   contents: read
 
-env:
-  CI: true
-
 jobs:
-  build-apk:
+  build:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout source
+      - name: Checkout repository
         uses: actions/checkout@v4
 
       - name: Set up pnpm
@@ -35,26 +33,55 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - name: Install dependencies
-        run: pnpm install --no-frozen-lockfile
+      - name: Configure Nuxt for offline app
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          const file = 'nuxt.config.ts';
+          let config = fs.readFileSync(file, 'utf8');
+          const marker = 'export default defineNuxtConfig({';
+          if (!config.includes(marker)) throw new Error('Nuxt config not found');
+          if (!/\n\s*ssr:\s*false,/.test(config)) {
+            config = config.replace(marker, marker + '\n  ssr: false,');
+          }
+          fs.writeFileSync(file, config);
+          NODE
 
-      - name: Generate offline web app
+      - name: Install dependencies
+        run: |
+          pnpm install --no-frozen-lockfile
+          pnpm add @capacitor/core@^7 @capacitor/android@^7
+          pnpm add -D @capacitor/cli@^7
+
+      - name: Create Capacitor config
+        run: |
+          cat > capacitor.config.ts <<'CONFIG'
+          import type { CapacitorConfig } from '@capacitor/cli';
+          const config: CapacitorConfig = {
+            appId: 'com.bryt777.subwaysurfersdecrypter',
+            appName: 'Subway Surfers Decrypter',
+            webDir: '.output/public',
+            server: { androidScheme: 'https' },
+          };
+          export default config;
+          CONFIG
+
+      - name: Generate offline app
         run: pnpm generate
 
-      - name: Add Android project
-        run: npx cap add android
+      - name: Build Android project
+        run: |
+          pnpm exec cap add android
+          pnpm exec cap sync android
 
-      - name: Copy app into Android project
-        run: npx cap sync android
-
-      - name: Build debug APK
+      - name: Compile APK
         working-directory: android
         run: ./gradlew assembleDebug
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: subway-surfers-decrypter-debug-apk
+          name: subway-surfers-decrypter-apk
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 30
